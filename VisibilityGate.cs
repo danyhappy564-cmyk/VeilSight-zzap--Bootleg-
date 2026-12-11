@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using Comfort.Common;
-using SPT.Reflection.Patching;
 using EFT;
 using HarmonyLib;
 using UnityEngine;
@@ -19,10 +17,9 @@ namespace VeilSight
             internal bool Released;
         }
 
-        private static readonly Dictionary<EnemyInfo, Pending> PendingByPair = new Dictionary<EnemyInfo, Pending>();
+        private static readonly GameKeyTable<EnemyInfo, Pending> PendingByPair = new GameKeyTable<EnemyInfo, Pending>();
         // Last time each bot actually saw the local player (visibility went through), for re-acquire memory.
-        private static readonly Dictionary<EnemyInfo, float> LastConfirmedByPair = new Dictionary<EnemyInfo, float>();
-        private static readonly List<EnemyInfo> CleanupBuffer = new List<EnemyInfo>();
+        private static readonly GameKeyTable<EnemyInfo, float> LastConfirmedByPair = new GameKeyTable<EnemyInfo, float>();
         private static float _nextCleanup;
         private static float _nextBrightLog;
         private static float _nextBypassLog;
@@ -47,7 +44,7 @@ namespace VeilSight
                 }
 
                 if (!EftAccess.TryGetLocalPlayer(out var local) ||
-                    __instance?.Owner == null || __instance.Person == null || !ReferenceEquals(__instance.Person, local))
+                    __instance?.Owner == null || __instance.Person == null || !Il2.Same(__instance.Person, local))
                     return true;
                 var key = __instance;
 
@@ -169,21 +166,14 @@ namespace VeilSight
         {
             _nextCleanup = Time.realtimeSinceStartup + 5f;
             float expiry = Mathf.Max(30f, ModConfig.LargestMaximumDelay + 10f);
-            CleanupBuffer.Clear();
-            foreach (var pair in PendingByPair)
-                if (Time.realtimeSinceStartup - pair.Value.LastTouched > expiry)
-                    CleanupBuffer.Add(pair.Key);
-            foreach (var key in CleanupBuffer)
-                PendingByPair.Remove(key);
-            CleanupBuffer.Clear();
+            foreach (var key in PendingByPair.Keys)
+                if (Time.realtimeSinceStartup - PendingByPair[key].LastTouched > expiry)
+                    PendingByPair.Remove(key);
 
             float memoryExpiry = Mathf.Max(ModConfig.ReacquireMemory.Value, 0f) + 10f;
-            foreach (var pair in LastConfirmedByPair)
-                if (Time.realtimeSinceStartup - pair.Value > memoryExpiry)
-                    CleanupBuffer.Add(pair.Key);
-            foreach (var key in CleanupBuffer)
-                LastConfirmedByPair.Remove(key);
-            CleanupBuffer.Clear();
+            foreach (var key in LastConfirmedByPair.Keys)
+                if (Time.realtimeSinceStartup - LastConfirmedByPair[key] > memoryExpiry)
+                    LastConfirmedByPair.Remove(key);
         }
 
         private static void LogBypass(string reason, EnemyInfo info)
@@ -213,7 +203,7 @@ namespace VeilSight
         private static void EnsureWorld()
         {
             var world = Singleton<GameWorld>.Instance;
-            if (ReferenceEquals(_world, world))
+            if (Il2.Same(_world, world))
                 return;
             PendingByPair.Clear();
             LastConfirmedByPair.Clear();

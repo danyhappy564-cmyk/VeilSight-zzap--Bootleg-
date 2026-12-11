@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using Comfort.Common;
 using EFT;
 using EFT.InventoryLogic;
-using HarmonyLib;
 using UnityEngine;
 
 namespace VeilSight
@@ -11,8 +10,6 @@ namespace VeilSight
     internal static class EftAccess
     {
         private static readonly List<Light> WeaponLights = new List<Light>();
-        private static readonly AccessTools.FieldRef<TacticalComboVisualController, List<Transform>> ModesField =
-            AccessTools.FieldRefAccess<TacticalComboVisualController, List<Transform>>("_ligthbeamsTransforms");
         private static Player.FirearmController _cachedFirearm;
         private static float _nextEmitterRefresh;
 
@@ -57,13 +54,13 @@ namespace VeilSight
         /// </summary>
         internal static DeviceMode GetActiveDevices(Player player)
         {
-            if (!(player?.HandsController is Player.FirearmController firearm))
+            if (!Il2.Is<Player.FirearmController>(player?.HandsController, out var firearm))
             {
                 ResetEmitterCache();
                 return DeviceMode.None;
             }
 
-            if (!ReferenceEquals(_cachedFirearm, firearm) || Time.realtimeSinceStartup >= _nextEmitterRefresh)
+            if (!Il2.Same(_cachedFirearm, firearm) || Time.realtimeSinceStartup >= _nextEmitterRefresh)
                 RefreshEmitterCache(player, firearm);
 
             var active = DeviceMode.None;
@@ -122,21 +119,14 @@ namespace VeilSight
         /// </summary>
         private static bool CollectNamedModes(TacticalComboVisualController controller)
         {
-            List<Transform> modes;
-            try
-            {
-                modes = ModesField(controller);
-            }
-            catch (Exception)
-            {
-                return false;
-            }
+            var modes = controller._ligthbeamsTransforms;
             if (modes == null)
                 return false;
 
             bool anyNamed = false;
-            foreach (var mode in modes)
+            for (int m = 0; m < modes.Count; m++)
             {
+                var mode = modes[m];
                 if (mode == null)
                     continue;
                 var flags = DeviceMode.None;

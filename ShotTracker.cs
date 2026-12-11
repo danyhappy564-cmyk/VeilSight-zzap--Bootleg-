@@ -1,9 +1,8 @@
 using System;
 using System.Reflection;
-using BepInEx.Bootstrap;
+using BepInEx.Unity.IL2CPP;
 using EFT;
 using HarmonyLib;
-using SPT.Reflection.Patching;
 using UnityEngine;
 
 namespace VeilSight
@@ -62,9 +61,9 @@ namespace VeilSight
         {
             try
             {
-                if (!EftAccess.TryGetLocalPlayer(out var local) || !ReferenceEquals(__instance, local))
+                if (!EftAccess.TryGetLocalPlayer(out var local) || !Il2.Same(__instance, local))
                     return;
-                bool silenced = __instance.HandsController is Player.FirearmController firearm && firearm.IsSilenced;
+                bool silenced = Il2.Is<Player.FirearmController>(__instance.HandsController, out var firearm) && firearm.IsSilenced;
                 ShotTracker.Record(silenced);
                 if (ModConfig.DiagnosticsEnabled.Value)
                 {
@@ -97,7 +96,7 @@ namespace VeilSight
             {
                 if (_loaded == null)
                 {
-                    _loaded = Chainloader.PluginInfos.ContainsKey(SainGuid);
+                    _loaded = IL2CPPChainloader.Instance.Plugins.ContainsKey(SainGuid);
                     Plugin.Log.LogInfo($"[VeilSight] SAIN detected={_loaded.Value} delayMultiplier={(_loaded.Value ? ModConfig.SainDelayMultiplier.Value : 1f):0.00}");
                 }
                 return _loaded.Value;

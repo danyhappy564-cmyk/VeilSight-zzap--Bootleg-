@@ -5,6 +5,7 @@ using Comfort.Common;
 using EFT;
 using EFT.EnvironmentEffect;
 using EFT.Weather;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -21,7 +22,7 @@ namespace VeilSight
         internal float SampleTime;
     }
 
-    internal sealed class ExposureSampler : MonoBehaviour
+    internal sealed class ExposureSampler
     {
         private const float ShNightTop = 0.002f;
         private const float ShDayTop = 0.10f;
@@ -47,11 +48,11 @@ namespace VeilSight
         private bool _disabled;
         private GameWorld _world;
         private float _lastWeatherlessMapLight = float.NegativeInfinity;
-        private readonly Vector3[] _shDirections = { Vector3.up };
-        private readonly Color[] _shColors = new Color[1];
-        private readonly RaycastHit[] _occlusionHits = new RaycastHit[32];
+        // Game-side arrays: Unity writes results into these, a plain C# array would only be copied in and stay empty
+        private bool _errorLogged;
+        private Il2CppStructArray<RaycastHit> _occlusionHits;
 
-        private void Update()
+        internal void Update()
         {
             if (!ModConfig.Enabled.Value)
             {
@@ -74,6 +75,7 @@ namespace VeilSight
         {
             try
             {
+                _occlusionHits ??= new Il2CppStructArray<RaycastHit>(32);
                 if (!EftAccess.TryGetLocalPlayer(out var player) || !EftAccess.TryGetHead(player, out var head))
                 {
                     if (_world != null)
@@ -83,7 +85,7 @@ namespace VeilSight
                 }
 
                 var world = Singleton<GameWorld>.Instance;
-                if (!ReferenceEquals(_world, world))
+                if (!Il2.Same(_world, world))
                 {
                     ResetSamplerState();
                     VisibilityGate.ResetState();
@@ -104,47 +106,26 @@ namespace VeilSight
                 bool shValid = false;
                 bool timeOfDayAvailable = false;
                 string locationId = world?.LocationId;
-                bool labsLighting = string.Equals(locationId, "laboratory", StringComparison.OrdinalIgnoreCase);
+                bool labsLighting = locationId != null && locationId.StartsWith("laboratory", StringComparison.OrdinalIgnoreCase);
                 bool factoryDay = string.Equals(locationId, "factory4_day", StringComparison.OrdinalIgnoreCase);
                 bool factoryNight = string.Equals(locationId, "factory4_night", StringComparison.OrdinalIgnoreCase);
                 bool labyrinthLighting = string.Equals(locationId, "labyrinth", StringComparison.OrdinalIgnoreCase);
-                bool simpleSkyAmbient = factoryDay || labyrinthLighting;
                 bool weatherlessMap = labsLighting || factoryDay || factoryNight || labyrinthLighting;
-                var weather = WeatherController.Instance;
-                if (simpleSkyAmbient)
-                {
-                    var simpleSky = TODSkySimple.Instance;
-                    if (simpleSky != null)
-                    {
-                        timeOfDayAvailable = true;
-                        SphericalHarmonicsL2 sh = simpleSky.SH;
-                        shDc = RawLuminance(sh[0, 0], sh[1, 0], sh[2, 0]);
-                        sh.Evaluate(_shDirections, _shColors);
-                        shTop = RawLuminance(_shColors[0].r, _shColors[0].g, _shColors[0].b);
-                        shValid = !float.IsNaN(shTop) && !float.IsInfinity(shTop);
-                    }
-                }
-                else if (weather != null)
-                {
-                    sunHeight = weather.SunHeight;
-                    if (weather.WeatherCurve != null)
-                        cloudiness = weather.WeatherCurve.Cloudiness;
-
-                    var timeOfDay = weather.TimeOfDayController;
-                    if (timeOfDay != null)
-                    {
-                        timeOfDayAvailable = true;
-                        SphericalHarmonicsL2 sh = timeOfDay.SH;
-                        shDc = RawLuminance(sh[0, 0], sh[1, 0], sh[2, 0]);
-                        sh.Evaluate(_shDirections, _shColors);
-                        shTop = RawLuminance(_shColors[0].r, _shColors[0].g, _shColors[0].b);
-                        shValid = !float.IsNaN(shTop) && !float.IsInfinity(shTop);
-                    }
-                }
-                else if (labsLighting || factoryNight)
+                // The one sky every map registers, on the old renderer (TOD_Sky, TODSkySimple) as well as on the new one (Sky_Rs)
+                var sceneSky = TODSkyProvider.Instance;
+                if (labsLighting || factoryNight)
                 {
                     shValid = true;
                 }
+                else if (TryGetSkyLight(sceneSky, out var sh, out cloudiness))
+                {
+                    timeOfDayAvailable = true;
+                    shDc = RawLuminance(sh[0, 0], sh[1, 0], sh[2, 0]);
+                    shTop = SkyFromAbove(sh);
+                    shValid = !float.IsNaN(shTop) && !float.IsInfinity(shTop);
+                }
+                if (!weatherlessMap && sceneSky != null)
+                    sunHeight = sceneSky.SunDirection.y;
 
                 if (!shValid)
                 {
@@ -153,22 +134,20 @@ namespace VeilSight
                     if (ModConfig.DiagnosticsEnabled.Value && Time.realtimeSinceStartup >= _nextDiagnostic)
                     {
                         _nextDiagnostic = Time.realtimeSinceStartup + 2f;
-                        Plugin.Log.LogInfo($"[VeilSight] EXPOSURE_INVALID reason=ambient-source weather={weather != null} timeOfDay={timeOfDayAvailable} shTop={shTop:0.000000}");
+                        Plugin.Log.LogInfo($"[VeilSight] EXPOSURE_INVALID reason=ambient-source location={locationId} sky={Il2.As<Il2CppSystem.Object>(sceneSky)?.GetIl2CppType()?.Name ?? "none"} timeOfDay={timeOfDayAvailable} shTop={shTop:0.000000}");
                     }
                     return;
                 }
 
-                var sceneSky = TOD_Sky.Instance;
                 var sky = weatherlessMap ? null : sceneSky;
-                var skyDirection = sky != null ? sky.LocalLightDirection : Vector3.up;
-                if (skyDirection.sqrMagnitude < 0.01f)
-                    skyDirection = Vector3.up;
-                skyDirection.Normalize();
+                var skyLight = sky?.LightObject;
+                // The light looks away from the sun (from the moon at night)
+                var skyDirection = skyLight != null ? -skyLight.transform.forward : Vector3.up;
 
                 bool blocked = IsOccluded(head + Vector3.up * 0.1f, skyDirection, 2000f, player.Transform.Original);
                 float ambient = Mathf.InverseLerp(ShNightTop, ShDayTop, shTop) * AmbientMaximum;
-                float direct = !blocked && sky != null
-                    ? Luminance(sky.LightColor) * Mathf.Clamp01(sky.LightIntensity)
+                float direct = !blocked && skyLight != null
+                    ? Luminance(skyLight.color) * Mathf.Clamp01(skyLight.intensity)
                     : 0f;
                 if (sky != null && !sky.IsDay)
                     direct *= 0.25f;
@@ -250,27 +229,57 @@ namespace VeilSight
 
                     string environment = environmentManager != null ? environmentManager.Environment.ToString() : "none";
 
-                    Plugin.Log.LogInfo($"[VeilSight] EXPOSURE_RAW location={locationId} score={score:0.000} band={band} daylight={daylight:0.000} ambient={ambient:0.000} direct={direct:0.000} blocked={blocked} local={localLight:0.000} artificial={artificialExposure:0.000} artificialActive={_artificialLightActive} weatherlessHold={weatherlessHold} flashlight={flashlight} laser={laser} devices={devices} shot={shotBand} movement={movement:0.000} pose={pose:0.000} hour={raidHour:0.000} sunY={sunHeight:0.000} cloud={cloudiness:0.000} shValid={shValid} shDC={shDc:0.000000} shTop={shTop:0.000000} environment={environment} sceneSky={sceneSky != null}");
+                    Plugin.Log.LogInfo($"[VeilSight] EXPOSURE_RAW location={locationId} score={score:0.000} band={band} daylight={daylight:0.000} ambient={ambient:0.000} direct={direct:0.000} blocked={blocked} local={localLight:0.000} artificial={artificialExposure:0.000} artificialActive={_artificialLightActive} weatherlessHold={weatherlessHold} flashlight={flashlight} laser={laser} devices={devices} shot={shotBand} movement={movement:0.000} pose={pose:0.000} hour={raidHour:0.000} sunY={sunHeight:0.000} cloud={cloudiness:0.000} shValid={shValid} shDC={shDc:0.000000} shTop={shTop:0.000000} environment={environment} sceneSky={sceneSky != null} light={(skyLight != null ? Luminance(skyLight.color) * skyLight.intensity : 0f):0.000}");
                 }
             }
             catch (Exception ex)
             {
                 _artificialLightActive = false;
                 Current = default;
-                Plugin.Log.LogWarning("[VeilSight] exposure failed open: " + ex.GetType().Name);
+                // The details once, then one short line per failure
+                Plugin.Log.LogWarning("[VeilSight] exposure failed open: " + (_errorLogged ? ex.GetType().Name : ex.ToString()));
+                _errorLogged = true;
             }
         }
 
-        private void OnDisable()
+        /// <summary>
+        /// Sky light coming from straight up: what <c>SphericalHarmonicsL2.Evaluate(Vector3.up)</c> returns. The game build does
+        /// not contain that Unity function. For the direction (0, 1, 0) only coefficients 0, 1, 6 and 8 are left.
+        /// </summary>
+        private static float SkyFromAbove(SphericalHarmonicsL2 sh)
         {
-            ResetSamplerState();
-            VisibilityGate.ResetState();
+            return RawLuminance(
+                sh.shr0 + sh.shr1 - sh.shr6 - sh.shr8,
+                sh.shg0 + sh.shg1 - sh.shg6 - sh.shg8,
+                sh.shb0 + sh.shb1 - sh.shb6 - sh.shb8);
         }
 
-        private void OnDestroy()
+        /// <summary>The sky's light as spherical harmonics. Old and new renderer calculate them the same way but keep them in different places.</summary>
+        private static bool TryGetSkyLight(ITODSky sky, out SphericalHarmonicsL2 harmonics, out float cloudiness)
         {
-            ResetSamplerState();
-            VisibilityGate.ResetState();
+            harmonics = default;
+            cloudiness = 0f;
+            if (sky == null)
+                return false;
+            if (Il2.Is<Sky_Rs>(sky, out var stackSky))
+            {
+                var source = stackSky._sky;
+                if (source == null)
+                    return false;
+                harmonics = source.HarmonicsContainer.FullSH;
+                cloudiness = source.Cloudiness;
+                return true;
+            }
+            if (Il2.Is<TODSkySimple>(sky, out var simpleSky))
+            {
+                harmonics = simpleSky.SH;
+                return true;
+            }
+            if (!Il2.Is<WeatherControllerMono>(WeatherController.Instance, out var weather) || weather._timeOfDayController == null)
+                return false;
+            harmonics = weather._timeOfDayController.SH;
+            cloudiness = weather.WeatherCurve?.Cloudiness ?? 0f;
+            return true;
         }
 
         private void ResetSamplerState()

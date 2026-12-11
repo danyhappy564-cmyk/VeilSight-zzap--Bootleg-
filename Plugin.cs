@@ -1,23 +1,24 @@
 using BepInEx;
 using BepInEx.Logging;
-using UnityEngine;
+using BepInEx.Unity.IL2CPP;
 
 namespace VeilSight
 {
     [BepInPlugin("com.sherrifpowpow.veilsight", "VeilSight", BuildVersion.Value)]
-    [BepInDependency("com.SPT.core", "4.1.0")]
+    [BepInDependency("com.sptushonka.core")]
     [BepInDependency(SainCompat.SainGuid, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInProcess("EscapeFromTarkov.exe")]
-    public sealed class Plugin : BaseUnityPlugin
+    public sealed class Plugin : BasePlugin
     {
-        internal static ManualLogSource Log { get; private set; }
+        internal static new ManualLogSource Log { get; private set; }
 
-        private void Awake()
+        public override void Load()
         {
-            Log = Logger;
+            Log = base.Log;
             ModConfig.Bind(Config);
-            gameObject.AddComponent<ExposureSampler>();
-            gameObject.AddComponent<ExposureMeter>();
+            var sampler = new ExposureSampler();
+            var meter = new ExposureMeter();
+            PluginRunner.Start(this, update: () => { sampler.Update(); meter.Update(); }, onGui: meter.OnGUI);
             new VisibilityGate().Enable();
             new ShotPatch().Enable();
             Log.LogInfo($"[VeilSight] v{BuildVersion.Value} loaded.");

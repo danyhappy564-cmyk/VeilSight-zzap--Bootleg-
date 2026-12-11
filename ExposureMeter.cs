@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace VeilSight
 {
-    internal sealed class ExposureMeter : MonoBehaviour
+    internal sealed class ExposureMeter
     {
         private const float MeterWidth = 184f;
         private const float MeterHeight = 20f;
@@ -16,19 +16,20 @@ namespace VeilSight
         private Texture2D _pixel;
         private bool _hasValue;
 
-        private void Awake()
+        private static Texture2D CreatePixel()
         {
-            _pixel = new Texture2D(1, 1, TextureFormat.RGBA32, false)
+            var pixel = new Texture2D(1, 1, TextureFormat.RGBA32, false)
             {
                 hideFlags = HideFlags.HideAndDontSave,
                 filterMode = FilterMode.Point,
                 wrapMode = TextureWrapMode.Clamp
             };
-            _pixel.SetPixel(0, 0, Color.white);
-            _pixel.Apply(false, true);
+            pixel.SetPixel(0, 0, Color.white);
+            pixel.Apply(false, true);
+            return pixel;
         }
 
-        private void Update()
+        internal void Update()
         {
             if (!ModConfig.ShowMeter.Value)
             {
@@ -60,10 +61,12 @@ namespace VeilSight
                 smoothTime, Mathf.Infinity, Time.unscaledDeltaTime);
         }
 
-        private void OnGUI()
+        internal void OnGUI()
         {
-            if (!_hasValue || _pixel == null || Event.current.type != EventType.Repaint)
+            if (!_hasValue || Event.current.type != EventType.Repaint)
                 return;
+            if (_pixel == null)
+                _pixel = CreatePixel();
 
             float scale = Mathf.Clamp(ModConfig.MeterScale.Value, 0.5f, 2f);
             float width = MeterWidth * scale;
@@ -157,12 +160,6 @@ namespace VeilSight
             _hasValue = false;
             _displayed = 0f;
             _velocity = 0f;
-        }
-
-        private void OnDestroy()
-        {
-            if (_pixel != null)
-                Destroy(_pixel);
         }
     }
 }
