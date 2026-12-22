@@ -31,6 +31,8 @@ The mod measures how bright your position is and, in the dark, delays the moment
 
 **Current target: SPT 5.0**
 
+On SPT 4.1, use the [previous release (VeilSight-zzap-Bootlegv2)](https://github.com/danyhappy564-cmyk/VeilSight-zzap--Bootleg-/releases/tag/VeilSight-zzap-Bootlegv2). Its source is on the [`4.1` branch](https://github.com/danyhappy564-cmyk/VeilSight-zzap--Bootleg-/tree/refs/heads/4.1).
+
 Original: VeilSight by Sherrifpowpow (MIT). The "extra rules" from 1.2.0 on were added in this fork.
 
 ## How it works

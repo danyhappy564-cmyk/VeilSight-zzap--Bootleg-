@@ -31,6 +31,8 @@
 
 **현재 기준 SPT 5.0**
 
+SPT 4.1을 쓰시면 [이전 판(VeilSight-zzap-Bootlegv2)](https://github.com/danyhappy564-cmyk/VeilSight-zzap--Bootleg-/releases/tag/VeilSight-zzap-Bootlegv2)을 받으십시오. 소스는 [`4.1` 브랜치](https://github.com/danyhappy564-cmyk/VeilSight-zzap--Bootleg-/tree/refs/heads/4.1)에 있습니다.
+
 원작: Sherrifpowpow의 VeilSight (MIT). 1.2.0부터의 "추가 규칙"은 이 포크에서 넣은 것입니다.
 
 ## 어떻게 동작하나
